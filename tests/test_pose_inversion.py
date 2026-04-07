@@ -140,7 +140,7 @@ def soma_and_inv():
     device = "cuda"
     soma = SOMALayer(
         data_root=str(ASSETS_DIR),
-        identity_model_type="soma",
+        identity_model_type="mhr",
         device=device,
         mode="warp",
         low_lod=True,

@@ -443,9 +443,9 @@ class GarmentMeasurementIdentityModel(BaseIdentityModel):
         self.pca_npz_file = self.data_root / "GarmentMeasurements" / "point.npz"
 
         data = np.load(self.pca_npz_file, allow_pickle=False)
-        self.pca_matrix = torch.from_numpy(data["pca_matrix"]).float().to(device)
-        self.pca_mean = torch.from_numpy(data["pca_mean"]).float().to(device)
-        self.eigenvalues = torch.from_numpy(data["eigenvalues"]).float().to(device)
+        self.register_buffer("pca_matrix", torch.from_numpy(data["pca_matrix"]).float().to(device), persistent=False)
+        self.register_buffer("pca_mean", torch.from_numpy(data["pca_mean"]).float().to(device), persistent=False)
+        self.register_buffer("eigenvalues", torch.from_numpy(data["eigenvalues"]).float().to(device), persistent=False)
 
         mesh_garment = trimesh.load(
             self.data_root / "GarmentMeasurements" / "mean.obj", maintain_order=True, process=False
@@ -489,9 +489,9 @@ class SOMAIdentityModel(BaseIdentityModel):
         self.pca_npz_file = self.data_root / "SOMA_neutral.npz"
 
         data = np.load(self.pca_npz_file, allow_pickle=False)
-        self.pca_matrix = torch.from_numpy(data["shapedirs"]).float().to(device).T
-        self.pca_mean = torch.from_numpy(data["mean"]).float().to(device).flatten()
-        self.eigenvalues = torch.from_numpy(data["eigenvalues"]).float().to(device)
+        self.register_buffer("pca_matrix", torch.from_numpy(data["shapedirs"]).float().to(device).T, persistent=False)
+        self.register_buffer("pca_mean", torch.from_numpy(data["mean"]).float().to(device).flatten(), persistent=False)
+        self.register_buffer("eigenvalues", torch.from_numpy(data["eigenvalues"]).float().to(device), persistent=False)
 
     def get_rest_shape(self, identity_coeffs, scale_params=None, kwargs=None):
         weighted_coeffs = identity_coeffs * torch.sqrt(self.eigenvalues)

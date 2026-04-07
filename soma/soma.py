@@ -58,113 +58,24 @@ class SOMALayer(nn.Module):
             )
 
         self.identity_model_type = identity_model_type
-        try:
-            self.rig_data = np.load(core_asset, allow_pickle=False)
-        except Exception as e:
-            raise RuntimeError(
-                f"Error loading core asset 'SOMA_neutral.npz': {e}\n"
-                "Please ensure the assets are correctly downloaded with 'git lfs pull'."
-            ) from e
         self.device = device
         self.data_root = data_root
         self.low_lod = low_lod
         self.mode = mode
         self.output_unit = output_unit
 
+        try:
+            with np.load(core_asset, allow_pickle=False) as rig_data:
+                self._initialize_from_rig_data(rig_data, device, low_lod, output_unit)
+        except Exception as e:
+            raise RuntimeError(
+                f"Error loading core asset 'SOMA_neutral.npz': {e}\n"
+                "Please ensure the assets are correctly downloaded with 'git lfs pull'."
+            ) from e
+
         # Pre-initialize Warp in the main process so DataLoader forked workers
         # inherit _initialized=True and skip wp.init() (avoids CUDA error 3 in workers).
         ensure_warp_initialized()
-
-        shape_mean = torch.from_numpy(self.rig_data["mean"]).to(device)
-        self.register_buffer("shape_mean", shape_mean, persistent=False)
-        self.register_buffer(
-            "shape_pca", torch.from_numpy(self.rig_data["shapedirs"]).to(device), persistent=False
-        )
-        self.register_buffer(
-            "shape_eigenvalues",
-            torch.from_numpy(self.rig_data["eigenvalues"]).to(device),
-            persistent=False,
-        )
-        self.num_shape_components = self.shape_pca.shape[0]
-        nv_lod_mid_to_low = self.rig_data["lod_mid_to_low"]
-        self.parents = [i - 1 for i in self.rig_data["joint_parent_ids"]][1:]
-
-        bind_shape = torch.from_numpy(self.rig_data["bind_shape"]).to(device)
-        skinning_weights_np = csc_matrix(
-            (
-                self.rig_data["skinning_weights_data"],
-                self.rig_data["skinning_weights_indices"],
-                self.rig_data["skinning_weights_indptr"],
-            ),
-            shape=self.rig_data["skinning_weights_shape"],
-        ).todense()
-        skinning_weights = skinning_weights_np
-        if low_lod:
-            self.register_buffer(
-                "nv_lod_mid_to_low",
-                torch.from_numpy(nv_lod_mid_to_low).long().to(device),
-                persistent=False,
-            )
-            self.register_buffer(
-                "faces",
-                torch.from_numpy(self.rig_data["triangles_low"]).to(device),
-                persistent=False,
-            )
-            self.register_buffer("bind_shape", bind_shape[nv_lod_mid_to_low], persistent=False)
-            skinning_weights = skinning_weights[nv_lod_mid_to_low]
-        else:
-            self.register_buffer(
-                "faces", torch.from_numpy(self.rig_data["triangles"]).to(device), persistent=False
-            )
-            self.register_buffer("bind_shape", bind_shape.to(device), persistent=False)
-            self.nv_lod_mid_to_low = None
-
-        facial_inner_geometry = np.concatenate(
-            [
-                self.rig_data["segment_eye_bags"],
-                self.rig_data["segment_mouth_bag"],
-            ]
-        )
-        facial_inner_geometry = torch.from_numpy(facial_inner_geometry).to(device)
-
-        if low_lod:
-            num_high_verts = bind_shape.shape[0]
-            inverse_lod_map = torch.full((num_high_verts,), -1, dtype=torch.long, device=device)
-            inverse_lod_map[self.nv_lod_mid_to_low] = torch.arange(
-                self.nv_lod_mid_to_low.shape[0], device=device
-            )
-            facial_low = inverse_lod_map[facial_inner_geometry.long()]
-            facial_inner_geometry = facial_low[facial_low >= 0]
-
-        self.register_buffer(
-            "skinning_weights", torch.from_numpy(skinning_weights).to(device), persistent=False
-        )
-        self.register_buffer(
-            "joint_parent_ids",
-            torch.from_numpy(self.rig_data["joint_parent_ids"]).to(device),
-            persistent=False,
-        )
-        self.register_buffer(
-            "bind_pose_world",
-            torch.from_numpy(self.rig_data["bind_pose_world"]).to(device),
-            persistent=False,
-        )
-        self.register_buffer(
-            "bind_pose_local",
-            torch.from_numpy(self.rig_data["bind_pose_local"]).to(device),
-            persistent=False,
-        )
-        self.register_buffer(
-            "t_pose_world",
-            torch.from_numpy(self.rig_data["t_pose_world"]).to(device),
-            persistent=False,
-        )
-        self.register_buffer(
-            "t_pose_local",
-            torch.from_numpy(self.rig_data["t_pose_local"]).to(device),
-            persistent=False,
-        )
-        self.register_buffer("facial_inner_geometry", facial_inner_geometry, persistent=False)
 
         self.skeleton_transfer = SkeletonTransfer(
             self.joint_parent_ids,
@@ -197,7 +108,7 @@ class SOMALayer(nn.Module):
         )
 
         self.correctives_model = CorrectivesMLP.load_checkpoint(
-            self.data_root / "correctives_model.pt",
+            str(self.data_root / "correctives_model.pt"),
             map_location=device,
             v_index_map=self.nv_lod_mid_to_low,
             output_unit=output_unit,
@@ -215,6 +126,98 @@ class SOMALayer(nn.Module):
         self._cached_rest_shape = None
         self._cached_bind_transforms_world = None
         self._cached_global_scale = 1.0
+
+    def _initialize_from_rig_data(self, rig_data, device, low_lod, output_unit):
+        shape_mean = torch.from_numpy(rig_data["mean"]).to(device)
+        self.register_buffer("shape_mean", shape_mean, persistent=False)
+        self.register_buffer(
+            "shape_pca", torch.from_numpy(rig_data["shapedirs"]).to(device), persistent=False
+        )
+        self.register_buffer(
+            "shape_eigenvalues",
+            torch.from_numpy(rig_data["eigenvalues"]).to(device),
+            persistent=False,
+        )
+        self.num_shape_components = self.shape_pca.shape[0]
+        nv_lod_mid_to_low = rig_data["lod_mid_to_low"]
+        self.parents = [i - 1 for i in rig_data["joint_parent_ids"]][1:]
+
+        bind_shape = torch.from_numpy(rig_data["bind_shape"]).to(device)
+        skinning_weights_np = csc_matrix(
+            (
+                rig_data["skinning_weights_data"],
+                rig_data["skinning_weights_indices"],
+                rig_data["skinning_weights_indptr"],
+            ),
+            shape=rig_data["skinning_weights_shape"],
+        ).todense()
+        skinning_weights = skinning_weights_np
+        if low_lod:
+            self.register_buffer(
+                "nv_lod_mid_to_low",
+                torch.from_numpy(nv_lod_mid_to_low).long().to(device),
+                persistent=False,
+            )
+            self.register_buffer(
+                "faces",
+                torch.from_numpy(rig_data["triangles_low"]).to(device),
+                persistent=False,
+            )
+            self.register_buffer("bind_shape", bind_shape[nv_lod_mid_to_low], persistent=False)
+            skinning_weights = skinning_weights[nv_lod_mid_to_low]
+        else:
+            self.register_buffer(
+                "faces", torch.from_numpy(rig_data["triangles"]).to(device), persistent=False
+            )
+            self.register_buffer("bind_shape", bind_shape.to(device), persistent=False)
+            self.nv_lod_mid_to_low = None
+
+        facial_inner_geometry = np.concatenate(
+            [
+                rig_data["segment_eye_bags"],
+                rig_data["segment_mouth_bag"],
+            ]
+        )
+        facial_inner_geometry = torch.from_numpy(facial_inner_geometry).to(device)
+
+        if low_lod:
+            num_high_verts = bind_shape.shape[0]
+            inverse_lod_map = torch.full((num_high_verts,), -1, dtype=torch.long, device=device)
+            inverse_lod_map[self.nv_lod_mid_to_low] = torch.arange(
+                self.nv_lod_mid_to_low.shape[0], device=device
+            )
+            facial_low = inverse_lod_map[facial_inner_geometry.long()]
+            facial_inner_geometry = facial_low[facial_low >= 0]
+
+        self.register_buffer(
+            "skinning_weights", torch.from_numpy(skinning_weights).to(device), persistent=False
+        )
+        self.register_buffer(
+            "joint_parent_ids",
+            torch.from_numpy(rig_data["joint_parent_ids"]).to(device),
+            persistent=False,
+        )
+        self.register_buffer(
+            "bind_pose_world",
+            torch.from_numpy(rig_data["bind_pose_world"]).to(device),
+            persistent=False,
+        )
+        self.register_buffer(
+            "bind_pose_local",
+            torch.from_numpy(rig_data["bind_pose_local"]).to(device),
+            persistent=False,
+        )
+        self.register_buffer(
+            "t_pose_world",
+            torch.from_numpy(rig_data["t_pose_world"]).to(device),
+            persistent=False,
+        )
+        self.register_buffer(
+            "t_pose_local",
+            torch.from_numpy(rig_data["t_pose_local"]).to(device),
+            persistent=False,
+        )
+        self.register_buffer("facial_inner_geometry", facial_inner_geometry, persistent=False)
 
     def _apply(self, fn):
         super()._apply(fn)

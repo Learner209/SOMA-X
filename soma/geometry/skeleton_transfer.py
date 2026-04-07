@@ -819,3 +819,28 @@ class SkeletonTransfer(torch.nn.Module):
 
         world_bind_pose = SE3_from_Rt(R_new, t)
         return world_bind_pose[0] if added_batch else world_bind_pose
+    def __getstate__(self):
+        """Prepare state for pickling/deepcopy, handling sparse tensors."""
+        state = self.__dict__.copy()
+        if 'sparse_rbf_matrix' in state and state['sparse_rbf_matrix'] is not None:
+            v = state['sparse_rbf_matrix']
+            # Store components as they are deepcopy-friendly
+            state['_sparse_rbf_components'] = (
+                v.crow_indices(), v.col_indices(), v.values(), v.size(), v.device, v.dtype
+            )
+            del state['sparse_rbf_matrix']
+        return state
+
+    def __setstate__(self, state):
+        """Restore state after pickling/deepcopy, reconstructing sparse tensors."""
+        if '_sparse_rbf_components' in state:
+            crow, col, val, size, device, dtype = state.pop('_sparse_rbf_components')
+            state['sparse_rbf_matrix'] = torch.sparse_csr_tensor(
+                crow_indices=crow,
+                col_indices=col,
+                values=val,
+                size=size,
+                device=device,
+                dtype=dtype
+            )
+        self.__dict__.update(state)
