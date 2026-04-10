@@ -180,6 +180,7 @@ class BatchedSkinning:
         align_translation=None,
         return_transforms=False,
         absolute_pose=False,
+        skip_vertices=False,
     ):
         """
         Pose the meshes using Linear Blend Skinning (LBS), autograd-safe (no in-place).
@@ -293,20 +294,23 @@ class BatchedSkinning:
             ]
             T_local = T_local + delta_l * E13 * j_only
 
-        bone_transforms = T_world @ inverse_bind_transform
-        if self.mode == "warp":
-            bind_verts = (
-                self.bind_shapes
-                if self.bind_batched
-                else self.bind_shapes.unsqueeze(0).expand(batch_size, -1, -1)
-            )
-            posed_shapes = self._warp_skinning(bind_verts, bone_transforms)
+        if skip_vertices:
+            posed_shapes = None
         else:
-            posed_shapes = lbs(
-                self.bind_shapes,
-                self.skinning_weights,
-                bone_transforms,
-            )
+            bone_transforms = T_world @ inverse_bind_transform
+            if self.mode == "warp":
+                bind_verts = (
+                    self.bind_shapes
+                    if self.bind_batched
+                    else self.bind_shapes.unsqueeze(0).expand(batch_size, -1, -1)
+                )
+                posed_shapes = self._warp_skinning(bind_verts, bone_transforms)
+            else:
+                posed_shapes = lbs(
+                    self.bind_shapes,
+                    self.skinning_weights,
+                    bone_transforms,
+                )
 
         if return_transforms:
             return posed_shapes, T_world

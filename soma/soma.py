@@ -303,6 +303,8 @@ class SOMALayer(nn.Module):
         pose2rot=True,
         apply_correctives=True,
         absolute_pose=False,
+        skip_vertices=False,
+        return_transforms=False,
     ):
         """Pose the cached identity.  :meth:`prepare_identity` must be called first.
 
@@ -357,13 +359,17 @@ class SOMALayer(nn.Module):
             hips_translations=transl,
             return_transforms=True,
             absolute_pose=absolute_pose,
+            skip_vertices=skip_vertices,
         )
-
+ 
         joints = T_world[..., :3, 3]
-        return {
+        result = {
             "vertices": vertices,
             "joints": joints[:, 1:, :],
         }
+        if return_transforms:
+            result["T_world"] = T_world
+        return result
 
     def forward(
         self,
